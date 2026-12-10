@@ -535,6 +535,9 @@ body.locked{overflow:hidden}
 .wk .ev.cc.sch{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;line-height:1.3}
 .schhead .lnk{margin-left:auto;float:right;font-size:12px}
 details.sinfo > summary{list-style:none;cursor:pointer;margin:0} details.sinfo[open] > summary{margin-bottom:6px}
+.pstat{background:var(--soft);border-radius:10px;padding:10px 12px;font-size:13.5px;line-height:1.55}
+.pstat.on{background:var(--leave-bg);color:var(--leave);font-weight:700}
+.phelp{margin-top:14px;font-size:13px;color:var(--ink2)} .phelp summary{cursor:pointer;font-weight:600} .phelp ul{padding-left:18px;margin:6px 0 0} .phelp li{margin:3px 0}
 .lwsg{margin-top:6px} .lwsg > small{font-size:11.5px;font-weight:700;color:var(--muted)} .lwsg .quick{margin-top:2px} .lwsg button.have{opacity:.45}
 .wk .sec.sch{color:#6b7785} .wk .sec small{font-weight:500;margin-left:6px}
 .legend i.sch{background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--c) 15%,var(--card)) 0 3px,color-mix(in srgb,var(--c) 35%,var(--card)) 3px 5px)}
@@ -1327,7 +1330,8 @@ const store = {
     if (S.mode === "demo"){ local.data.resources = list; local.save(); return; }
     const { fs, db } = S.fb; await fs.setDoc(fs.doc(db, "settings", "resources"), { list });
   },
-  async saveEvent(ev){
+  async saveEvent(ev, opt = {}){
+    if (opt.notify) ev = { ...ev, notifyAt: new Date().toISOString(), notifyBy: S.me.name, notifyKind: opt.notify };
     const prev = S.events.find(x => x.id === ev.id); const pc = prev ? { ...prev } : null;
     await this._saveEvent(ev);
     this.log([histEntry(pc ? "update" : "create", ev, pc ? { changes: diffText(pc, ev) } : {})]);
@@ -1379,6 +1383,7 @@ const store = {
     const { fs, db } = S.fb; await fs.deleteDoc(fs.doc(db, "notices", id));
   },
   async saveMany(list, opt = {}){
+    if (opt.notify){ const at = new Date().toISOString(); list = list.map(e => ({ ...e, notifyAt: at, notifyBy: S.me.name, notifyKind: opt.notify })); }
     const prevs = new Map(list.map(ev => [ev.id, S.events.find(x => x.id === ev.id)]).filter(([, p]) => p).map(([k, p]) => [k, { ...p }]));
     await this._saveMany(list);
     if (opt.note || list.length > 3) this.log([histEntry(opt.action || "bulk", null, { label: opt.note || `${list.length}건 저장 (${[...new Set(list.map(e => CATS[e.cat]))].join("·")})`, eventId: list.length === 1 ? list[0].id : "" })]);
@@ -1805,7 +1810,7 @@ function openRoster(month, rk = "숙직"){
         } else save.push({ id: `duty-${rk === "일직" ? "d" : "n"}-${ds}`, cat: "duty", kind: rk, start: ds, end: ds, person: who, title: "", place: "", memo: "", half: "full", time: DUTY_TIME[rk][0], timeEnd: DUTY_TIME[rk][1], staff: [], plan: false, ownerName: S.me.name, editedBy: S.me.name, updatedAt: now });
       });
       if (!save.length && !del.length) return toast("바뀐 내용이 없습니다.");
-      try { q("#rSave").disabled = true; if (save.length) await store.saveMany(save, { note: `${y}년 ${m + 1}월 ${rk}표 저장 (${save.length}건)` }); if (del.length) await store.deleteMany(del); close(); render(); toast(`${rk}표를 저장했습니다. (${save.length + del.length}건 변경)`); }
+      try { q("#rSave").disabled = true; if (save.length) await store.saveMany(save, { notify: "roster", note: `${y}년 ${m + 1}월 ${rk}표 저장 (${save.length}건)` }); if (del.length) await store.deleteMany(del); close(); render(); toast(`${rk}표를 저장했습니다. (${save.length + del.length}건 변경)`); }
       catch(e){ console.error(e); q("#rSave").disabled = false; toast("저장하지 못했습니다. 보안 규칙을 새로 붙여 넣었는지 확인해 주세요."); }
     });
   });
@@ -2316,7 +2321,7 @@ function openSwap(e){
         const now = new Date().toISOString();
         try {
           await store.saveMany([{ ...e, person: x.person, editedBy: S.me.name, updatedAt: now }, { ...x, person: e.person, editedBy: S.me.name, updatedAt: now }],
-            { action:"swap", note:`${md(e.start)} ${e.person} ↔ ${md(x.start)} ${x.person}` });
+            { action:"swap", notify:"swap", note:`${md(e.start)} ${e.person} ↔ ${md(x.start)} ${x.person}` });
           close(); toast("맞교대했습니다.");
         } catch(err){ console.error(err); toast("바꾸지 못했습니다."); }
       }));
@@ -2570,7 +2575,7 @@ function openBackup(){
         if (!confirm(`일정 ${d.events.length}건과 공지·댓글을 백업 당시 모습으로 되돌릴까요?\n(지금 있는 다른 일정은 그대로 둡니다)`)) return;
         try {
           toast("되돌리는 중…");
-          await store.saveMany(d.events, { action: "restore", note: `백업 복원 (${new Date(d.at).toLocaleDateString("ko-KR")} 백업, 일정 ${d.events.length}건)` });
+          await store.saveMany(d.events, { action: "restore", notify: "import", note: `백업 복원 (${new Date(d.at).toLocaleDateString("ko-KR")} 백업, 일정 ${d.events.length}건)` });
           for (const n of d.notices || []) await store.saveNotice(n);
           if (S.mode === "shared"){
             const { fs, db } = S.fb; const cm = d.comments || [];
@@ -2919,7 +2924,7 @@ function openPlanImport(){
         const list = ok.map(x => x.ev);
         try {
           q("#plGo").disabled = true;
-          await store.saveMany(list, { note: `연간 계획 불러오기: ${f.name} (${list.length}건)` });
+          await store.saveMany(list, { notify: "import", note: `연간 계획 불러오기: ${f.name} (${list.length}건)` });
           close(); render();
           const newIds = ok.filter(x => !x.dup).map(x => x.ev.id);
           toast(`${list.length}건을 불러왔습니다.`, newIds.length ? { label: "되돌리기", fn: async () => { await store.deleteMany(newIds); toast("새로 불러온 일정을 지웠습니다."); } } : null);
@@ -3861,6 +3866,95 @@ function wxHTML(){
 }
 const wxDay = ds => S.wx?.days?.[ds];
 
+/* =========================================================
+   폰 알림 (Firebase 클라우드 메시징 + Cloudflare 무료 서버)
+   ========================================================= */
+const PUSH_VAPID = "BNUXS1gH3Naxf3dB8UBPiVhZobyHnz-WOvw3CqT9gkS9_MjXWVhGCHW75VhOhaA35qhgaWNohYfXB7foeefYReE";            // 비워 두면 Firebase 기본 키 사용. 알림 받기가 안 되면 Firebase 콘솔의 웹 푸시 인증서 키를 넣으세요.
+const PUSH_KEY = "ictc-hamkke-push";
+const PUSH_PREFS = [["ev", "🆕 새 일정·변경"], ["notice", "📢 공지"], ["todo", "📌 할 일·투표"], ["morning", "☀️ 아침 8시 브리핑 (평일)"], ["mine", "⏰ 내 당직·마감 하루 전"]];
+const pushOn = () => { try { return localStorage.getItem(PUSH_KEY) === "1"; } catch(e){ return false; } };
+const pushPrefs = () => { try { return { ev:true, notice:true, todo:true, morning:true, mine:true, ...JSON.parse(localStorage.getItem(PUSH_KEY + "-prefs") || "{}") }; } catch(e){ return { ev:true, notice:true, todo:true, morning:true, mine:true }; } };
+const isIOSDev = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const isStandaloneNow = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+function pushProblem(){
+  if (S.mode !== "shared") return "체험판에서는 폰 알림을 받을 수 없습니다. 실제 앱 주소에서 켜 주세요.";
+  if (!("serviceWorker" in navigator) || !("Notification" in window)) return isIOSDev() && !isStandaloneNow()
+    ? "아이폰은 사파리에서 공유(□↑) → '홈 화면에 추가'한 뒤, 홈 화면의 앱 아이콘으로 열어야 알림을 켤 수 있습니다."
+    : "이 브라우저는 알림을 지원하지 않습니다. 갤럭시는 크롬, 아이폰은 홈 화면에 추가한 앱에서 열어 주세요.";
+  if (Notification.permission === "denied") return "이 기기에서 알림이 '차단'되어 있습니다. 폰 설정 → 앱(크롬/사파리) → 알림에서 이 사이트를 허용해 주세요.";
+  return "";
+}
+let MSG = null;
+async function messaging(){
+  if (MSG) return MSG;
+  const m = await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js");
+  if (!(await m.isSupported())) throw new Error("이 브라우저는 알림을 지원하지 않습니다.");
+  const reg = await navigator.serviceWorker.register("firebase-messaging-sw.js");
+  await navigator.serviceWorker.ready;
+  const msg = m.getMessaging(S.fb.app);
+  m.onMessage(msg, p => { const d = p.data || p.notification || {}; toast(`🔔 ${(d.body || d.title || "").split("\n")[0]}`); });
+  return (MSG = { m, msg, reg });
+}
+async function pushSave(extra = {}){
+  const { m, msg, reg } = await messaging();
+  const token = await m.getToken(msg, { serviceWorkerRegistration: reg, ...(PUSH_VAPID ? { vapidKey: PUSH_VAPID } : {}) });
+  if (!token) throw new Error("알림 주소를 받지 못했습니다.");
+  const { fs, db, authObj } = S.fb;
+  await fs.setDoc(fs.doc(db, "pushSubs", authObj.currentUser.uid), { token, name: S.me.name, prefs: pushPrefs(), at: new Date().toISOString(), ua: navigator.userAgent.slice(0, 120), ...extra }, { merge: true });
+}
+async function pushEnable(){
+  const p = pushProblem(); if (p) throw new Error(p);
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") throw new Error("알림이 허용되지 않았습니다. 허용을 눌러 주세요.");
+  await pushSave({ welcomed: false });
+  try { localStorage.setItem(PUSH_KEY, "1"); } catch(e){}
+}
+async function pushDisable(){
+  try { const { m, msg } = await messaging(); await m.deleteToken(msg); } catch(e){ console.warn(e); }
+  try { const { fs, db, authObj } = S.fb; await fs.deleteDoc(fs.doc(db, "pushSubs", authObj.currentUser.uid)); } catch(e){ console.warn(e); }
+  try { localStorage.removeItem(PUSH_KEY); } catch(e){}
+}
+// 앱을 열 때마다 알림 주소와 이름을 새로 맞춤 (주소가 바뀌거나 이름을 바꿨을 때 대비)
+function pushRefresh(){
+  if (S.mode !== "shared" || !pushOn() || !("Notification" in window) || Notification.permission !== "granted") return;
+  pushSave().catch(e => console.warn("알림 주소 갱신 실패", e));
+}
+function openPush(){
+  const prob = pushProblem(), on = pushOn() && !prob;
+  sheet(`<h3>🔔 폰 알림<button class="x" data-close aria-label="닫기">✕</button></h3>
+    <div class="pstat ${on ? "on" : ""}">${on ? "✓ 이 기기에서 알림을 받고 있습니다" : prob ? esc(prob) : "아직 알림을 받지 않고 있습니다"}</div>
+    ${prob ? "" : `<button class="btn ${on ? "btn-line" : "btn-fire"}" id="pBtn" style="width:100%;margin:10px 0 4px">${on ? "알림 끄기" : "🔔 이 기기에서 알림 받기"}</button>`}
+    <div class="f" style="margin-top:12px"><span class="lbl">받을 알림</span><div class="picks" id="pPref">${PUSH_PREFS.map(([k, x]) => `<button type="button" class="pick plain" data-v="${k}" aria-pressed="${pushPrefs()[k]}">${x}</button>`).join("")}</div>
+      <p class="hint">내가 올린 일정은 나에게 오지 않습니다. 새 소식은 올린 뒤 1분 안에 옵니다.</p></div>
+    ${on ? `<button class="btn btn-line btn-sm" id="pTest">테스트 알림 다시 받기</button>` : ""}
+    <details class="phelp"><summary>알림이 안 올 때</summary><ul>
+      <li>아이폰: 사파리 → 공유(□↑) → <b>홈 화면에 추가</b>한 앱으로 열어야 합니다 (iOS 16.4 이상).</li>
+      <li>갤럭시: 크롬으로 열고, 폰 설정 → 앱 → 크롬 → 알림이 켜져 있는지 확인해 주세요.</li>
+      <li>절전 모드나 방해 금지 모드에서는 늦게 오거나 안 올 수 있습니다.</li>
+      <li>알림을 켜고 1분 안에 '알림이 켜졌습니다' 알림이 와야 정상입니다.</li></ul></details>`,
+  (root, close) => {
+    const q = s => root.querySelector(s);
+    q("#pBtn")?.addEventListener("click", async () => {
+      const b = q("#pBtn"); b.disabled = true; b.textContent = "잠시만요…";
+      try {
+        if (pushOn()){ await pushDisable(); toast("이 기기 알림을 껐습니다."); }
+        else { await pushEnable(); toast("알림을 켰습니다. 1분 안에 테스트 알림이 옵니다."); }
+        close(); openPush();
+      } catch(e){ console.error(e); b.disabled = false; b.textContent = "🔔 이 기기에서 알림 받기"; toast(e.message || "알림을 켜지 못했습니다."); }
+    });
+    q("#pPref").addEventListener("click", async ev => {
+      const b = ev.target.closest(".pick"); if (!b) return;
+      const p = { ...pushPrefs(), [b.dataset.v]: !pushPrefs()[b.dataset.v] };
+      try { localStorage.setItem(PUSH_KEY + "-prefs", JSON.stringify(p)); } catch(e){}
+      b.setAttribute("aria-pressed", p[b.dataset.v]);
+      if (pushOn() && !prob){ try { const { fs, db, authObj } = S.fb; await fs.setDoc(fs.doc(db, "pushSubs", authObj.currentUser.uid), { prefs: p }, { merge: true }); } catch(e){ toast("저장하지 못했습니다."); } }
+    });
+    q("#pTest")?.addEventListener("click", async () => {
+      try { await pushSave({ welcomed: false }); toast("1분 안에 테스트 알림이 옵니다."); } catch(e){ toast(e.message || "보내지 못했습니다."); }
+    });
+  });
+}
+
 const DEMO_PHOTO = new Map(), PHOTO_CACHE = new Map();
 const renderPhotoIfOpen = () => { if (S.view === "photo") renderPhotos(); };
 const canDelPhoto = p => true;
@@ -4347,7 +4441,7 @@ function openForm(e, day, preset){
       }
       try {
         q("#fSave").disabled = true;
-        await (list.length > 1 ? store.saveMany(list) : store.saveEvent(ev)); close();
+        await (list.length > 1 ? store.saveMany(list, { notify: isNew ? "new" : "edit" }) : store.saveEvent(ev, { notify: isNew ? "new" : "edit" })); close();
         S.sel = ev.start; S.month = pd(ev.start.slice(0,8)+"01"); render();
         toast(isNew ? `등록했습니다${list.length > 1 ? ` (${list.length}건)` : ""}.` : "저장했습니다.", { label: "💬 카톡으로 알리기", fn: () => shareOut(eventShareText(ev, isNew ? (list.length > 1 ? `새 반복 일정 (${list.length}건)` : "새 일정") : "일정 변경")) });
       } catch(err){ console.error(err); q("#fSave").disabled = false; toast("저장하지 못했습니다. 다시 로그인하거나 보안 규칙을 확인해 주세요."); }
@@ -4381,6 +4475,7 @@ const commonSettings = () => `<div class="setgrid">
     <button class="btn btn-line" data-set="rb">📅 예약 현황</button>
     <button class="btn btn-line" data-set="res">🚗 예약 대상 관리</button>
     <button class="btn btn-line" data-set="img">🖼 주간 공유 이미지</button>
+    <button class="btn btn-line" data-set="push">🔔 폰 알림</button>
     <button class="btn btn-line" data-set="todo">📌 할 일·기한 알림</button>
     <button class="btn btn-line" data-set="poll">🗳 투표</button>
     <button class="btn btn-line" data-set="lib">📚 훈련 자료실</button>
@@ -4405,6 +4500,7 @@ function bindCommon(root, close){
     else if (k === "mycal") openMyCal();
     else if (k === "rot") openRotation(null);
     else if (k === "todo") openTodoList();
+    else if (k === "push"){ close(); openPush(); }
     else if (k === "poll") openPollList();
     else if (k === "lib") openLibrary();
     else if (k === "ann") openAnnual();
@@ -4557,6 +4653,7 @@ function openAccount(){
     <div class="f"><span class="lbl">근무 팀 표시 <span style="font-weight:500;color:var(--muted)">· 오늘 ${teamOf(TODAY)}팀</span></span>
       <div class="picks" id="tmPick">${[["off","끄기"],["0","켜기"],["1","내 팀 1팀"],["2","내 팀 2팀"],["3","내 팀 3팀"]].map(([k,x]) => { const p = teamPref(); const on = k === "off" ? !p.show : (p.show && String(p.mine) === k); return `<button type="button" class="pick plain" data-v="${k}" aria-pressed="${on}">${x}</button>`; }).join("")}</div>
       <p class="hint">내 팀을 고르면 그 팀 근무일이 빨갛게 표시됩니다. 이 기기에만 기억합니다.</p></div>
+    <button class="btn btn-line" id="pushBtn" style="width:100%;margin-bottom:14px">🔔 폰 알림 ${pushOn() ? "· 켜짐" : "켜기"}</button>
     <div class="f"><span class="lbl">글씨 크기</span><div class="picks" id="fzPick">${[["1","보통"],["2","크게"],["3","아주 크게"]].map(([k, x]) => { let cur = "1"; try { cur = localStorage.getItem(FONT_KEY) || "1"; } catch(e){} return `<button type="button" class="pick plain" data-v="${k}" aria-pressed="${cur === k}" style="font-size:${[0, 14, 16, 18][+k]}px">${x}</button>`; }).join("")}</div></div>
     <div class="f"><span class="lbl">화면 밝기</span><div class="picks" id="thPick">${[["auto","기기 설정 따라"],["light","밝게"],["dark","어둡게"]].map(([k,t]) => `<button type="button" class="pick plain" data-v="${k}" aria-pressed="${(document.documentElement.dataset.theme || "auto") === k}">${t}</button>`).join("")}</div></div>
     <dl class="dl"><dt>접속</dt><dd>${S.mode === "demo" ? "체험 모드 (이 기기에만 저장)" : "직원 공용 접속"} · ${MODE_TEXT[accessMode()]}</dd><dt>권한</dt><dd>누구나 일정 등록·수정·삭제${isAdmin() ? " · 접속 설정 열림" : ""}</dd></dl>
@@ -4568,6 +4665,7 @@ function openAccount(){
       setTeamPref(v === "off" ? { show:false, mine: teamPref().mine } : { show:true, mine: +v });
       root.querySelectorAll("#tmPick .pick").forEach(x => x.setAttribute("aria-pressed", x === b)); render();
     });
+    root.querySelector("#pushBtn").addEventListener("click", () => { close(); openPush(); });
     root.querySelector("#fzPick").addEventListener("click", ev => { const b = ev.target.closest(".pick"); if (!b) return; applyFont(b.dataset.v); root.querySelectorAll("#fzPick .pick").forEach(x => x.setAttribute("aria-pressed", x === b)); });
     root.querySelector("#thPick").addEventListener("click", ev => {
       const b = ev.target.closest(".pick"); if (!b) return; applyTheme(b.dataset.v);
@@ -4575,7 +4673,7 @@ function openAccount(){
     });
     root.querySelector("#saveName").addEventListener("click", () => {
       const n = root.querySelector("#myName").value.trim(); if (!n) return toast("이름을 적어 주세요.");
-      setMyName(n); S.me.name = n; close(); render(); toast("저장했습니다.");
+      setMyName(n); S.me.name = n; close(); render(); toast("저장했습니다."); pushRefresh();
     });
     root.querySelector("#out").addEventListener("click", async () => { close(); unsubs.forEach(u => u()); unsubs = []; await store.logout(); showLogin(); });
     root.querySelector("#reset")?.addEventListener("click", async () => {
@@ -4689,6 +4787,7 @@ async function enterShared(){
       S.colors = d.exists() ? (d.data().c || {}) : {}; if (!first) render();
     }, err => console.warn(err)));
       setTimeout(subPhotos, 400);
+      setTimeout(pushRefresh, 3000);
     }
   });
 }
@@ -4700,12 +4799,12 @@ async function startShared(){
     import(`https://www.gstatic.com/firebasejs/${v}/firebase-auth.js`),
     import(`https://www.gstatic.com/firebasejs/${v}/firebase-firestore.js`)
   ]);
-  const app = appM.initializeApp(FIREBASE_CONFIG);
+  const app = appM.initializeApp({ messagingSenderId: String(FIREBASE_CONFIG.appId || "").split(":")[1] || "", ...FIREBASE_CONFIG });
   const authObj = auth.getAuth(app);
   let db;
   try { db = fs.initializeFirestore(app, { localCache: fs.persistentLocalCache({ tabManager: fs.persistentMultipleTabManager() }) }); }
   catch(e){ console.warn("오프라인 저장 없이 진행", e); db = fs.getFirestore(app); }
-  S.mode = "shared"; S.fb = { fs, db, auth, authObj };
+  S.mode = "shared"; S.fb = { fs, db, auth, authObj, app };
   await authObj.authStateReady();
   const accessP = store.getAccess().then(a => (S.access = a));
   if (!(authObj.currentUser && myName())) await accessP;
