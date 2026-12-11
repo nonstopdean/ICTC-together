@@ -3899,7 +3899,12 @@ async function messaging(){
   const reg = await navigator.serviceWorker.register("firebase-messaging-sw.js");
   await navigator.serviceWorker.ready;
   const msg = m.getMessaging(S.fb.app);
-  m.onMessage(msg, p => { const d = p.data || p.notification || {}; toast(`🔔 ${(d.body || d.title || "").split("\n")[0]}`); });
+  // 앱을 보고 있을 때도 폰 알림 팝업으로 띄움 (가계부 앱처럼)
+  m.onMessage(msg, p => {
+    const d = { ...(p.notification || {}), ...(p.data || {}) };
+    reg.showNotification(d.title || "ICTC 함께", { body: d.body || "", icon: "icon-192.png", badge: "icon-192.png", tag: "ictc-" + Date.now(), vibrate: [200, 100, 200] })
+      .catch(() => toast(`🔔 ${(d.body || d.title || "").split("\n")[0]}`));
+  });
   return (MSG = { m, msg, reg });
 }
 async function pushSave(extra = {}){
