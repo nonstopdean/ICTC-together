@@ -1253,7 +1253,7 @@ const store = {
   },
   async savePoll(p){
     if (S.mode === "demo"){ S.polls = [...S.polls.filter(x => x.id !== p.id), p]; local.data.polls = S.polls; local.save(); if (S.view === "home") renderHome(); return; }
-    const { fs, db } = S.fb; await fs.setDoc(fs.doc(db, "polls", p.id), p);
+    const { fs, db } = S.fb; await fs.setDoc(fs.doc(db, "polls", p.id), p); pushKick();
   },
   async delPoll(id){
     if (S.mode === "demo"){ S.polls = S.polls.filter(x => x.id !== id); local.data.polls = S.polls; local.save(); if (S.view === "home") renderHome(); return; }
@@ -1265,7 +1265,7 @@ const store = {
   },
   async saveTodo(rec){
     if (S.mode === "demo"){ S.todos = [...S.todos.filter(x => x.id !== rec.id), rec]; local.data.todos = S.todos; local.save(); if (S.view === "home") renderHome(); return; }
-    const { fs, db } = S.fb; await fs.setDoc(fs.doc(db, "todos", rec.id), rec);
+    const { fs, db } = S.fb; await fs.setDoc(fs.doc(db, "todos", rec.id), rec); pushKick();
   },
   async delTodo(id){
     if (S.mode === "demo"){ S.todos = S.todos.filter(x => x.id !== id); local.data.todos = S.todos; local.save(); if (S.view === "home") renderHome(); return; }
@@ -1333,7 +1333,7 @@ const store = {
   async saveEvent(ev, opt = {}){
     if (opt.notify) ev = { ...ev, notifyAt: new Date().toISOString(), notifyBy: S.me.name, notifyKind: opt.notify };
     const prev = S.events.find(x => x.id === ev.id); const pc = prev ? { ...prev } : null;
-    await this._saveEvent(ev);
+    await this._saveEvent(ev); if (opt.notify) pushKick();
     this.log([histEntry(pc ? "update" : "create", ev, pc ? { changes: diffText(pc, ev) } : {})]);
   },
   async _saveEvent(ev){
@@ -1376,7 +1376,7 @@ const store = {
   },
   async saveNotice(n){
     if (S.mode === "demo"){ S.notices = [...S.notices.filter(x => x.id !== n.id), n]; local.data.notices = S.notices; local.save(); render(); return; }
-    const { fs, db } = S.fb; await fs.setDoc(fs.doc(db, "notices", n.id), n);
+    const { fs, db } = S.fb; await fs.setDoc(fs.doc(db, "notices", n.id), n); pushKick();
   },
   async deleteNotice(id){
     if (S.mode === "demo"){ S.notices = S.notices.filter(x => x.id !== id); local.data.notices = S.notices; local.save(); render(); return; }
@@ -1385,7 +1385,7 @@ const store = {
   async saveMany(list, opt = {}){
     if (opt.notify){ const at = new Date().toISOString(); list = list.map(e => ({ ...e, notifyAt: at, notifyBy: S.me.name, notifyKind: opt.notify })); }
     const prevs = new Map(list.map(ev => [ev.id, S.events.find(x => x.id === ev.id)]).filter(([, p]) => p).map(([k, p]) => [k, { ...p }]));
-    await this._saveMany(list);
+    await this._saveMany(list); if (opt.notify) pushKick();
     if (opt.note || list.length > 3) this.log([histEntry(opt.action || "bulk", null, { label: opt.note || `${list.length}건 저장 (${[...new Set(list.map(e => CATS[e.cat]))].join("·")})`, eventId: list.length === 1 ? list[0].id : "" })]);
     else this.log(list.map(ev => histEntry(opt.action || (prevs.has(ev.id) ? "update" : "create"), ev, prevs.has(ev.id) && !opt.action ? { changes: diffText(prevs.get(ev.id), ev) } : {})));
   },
@@ -3871,6 +3871,13 @@ const wxDay = ds => S.wx?.days?.[ds];
    ========================================================= */
 const PUSH_VAPID = "BNUXS1gH3Naxf3dB8UBPiVhZobyHnz-WOvw3CqT9gkS9_MjXWVhGCHW75VhOhaA35qhgaWNohYfXB7foeefYReE";            // 비워 두면 Firebase 기본 키 사용. 알림 받기가 안 되면 Firebase 콘솔의 웹 푸시 인증서 키를 넣으세요.
 const PUSH_KEY = "ictc-hamkke-push";
+const PUSH_NOW = "https://ictc-hamkke-push.nonstopdean.workers.dev/now"; // 저장 직후 알림 서버를 바로 깨움
+let KICK_T = 0;
+function pushKick(){
+  if (S.mode !== "shared") return;
+  clearTimeout(KICK_T);
+  KICK_T = setTimeout(() => { fetch(PUSH_NOW, { method: "POST", mode: "no-cors", keepalive: true }).catch(() => {}); }, 400);
+}
 const PUSH_PREFS = [["ev", "🆕 새 일정·변경"], ["notice", "📢 공지"], ["todo", "📌 할 일·투표"], ["morning", "☀️ 아침 8시 브리핑 (평일)"], ["mine", "⏰ 내 당직·마감 하루 전"]];
 const pushOn = () => { try { return localStorage.getItem(PUSH_KEY) === "1"; } catch(e){ return false; } };
 const pushPrefs = () => { try { return { ev:true, notice:true, todo:true, morning:true, mine:true, ...JSON.parse(localStorage.getItem(PUSH_KEY + "-prefs") || "{}") }; } catch(e){ return { ev:true, notice:true, todo:true, morning:true, mine:true }; } };
@@ -3901,6 +3908,7 @@ async function pushSave(extra = {}){
   if (!token) throw new Error("알림 주소를 받지 못했습니다.");
   const { fs, db, authObj } = S.fb;
   await fs.setDoc(fs.doc(db, "pushSubs", authObj.currentUser.uid), { token, name: S.me.name, prefs: pushPrefs(), at: new Date().toISOString(), ua: navigator.userAgent.slice(0, 120), ...extra }, { merge: true });
+  if (extra.welcomed === false) pushKick();
 }
 async function pushEnable(){
   const p = pushProblem(); if (p) throw new Error(p);
@@ -3925,20 +3933,20 @@ function openPush(){
     <div class="pstat ${on ? "on" : ""}">${on ? "✓ 이 기기에서 알림을 받고 있습니다" : prob ? esc(prob) : "아직 알림을 받지 않고 있습니다"}</div>
     ${prob ? "" : `<button class="btn ${on ? "btn-line" : "btn-fire"}" id="pBtn" style="width:100%;margin:10px 0 4px">${on ? "알림 끄기" : "🔔 이 기기에서 알림 받기"}</button>`}
     <div class="f" style="margin-top:12px"><span class="lbl">받을 알림</span><div class="picks" id="pPref">${PUSH_PREFS.map(([k, x]) => `<button type="button" class="pick plain" data-v="${k}" aria-pressed="${pushPrefs()[k]}">${x}</button>`).join("")}</div>
-      <p class="hint">내가 올린 일정은 나에게 오지 않습니다. 새 소식은 올린 뒤 1분 안에 옵니다.</p></div>
+      <p class="hint">내가 올린 일정은 나에게 오지 않습니다. 새 소식은 올리면 바로 옵니다 (늦어도 1분).</p></div>
     ${on ? `<button class="btn btn-line btn-sm" id="pTest">테스트 알림 다시 받기</button>` : ""}
     <details class="phelp"><summary>알림이 안 올 때</summary><ul>
       <li>아이폰: 사파리 → 공유(□↑) → <b>홈 화면에 추가</b>한 앱으로 열어야 합니다 (iOS 16.4 이상).</li>
       <li>갤럭시: 크롬으로 열고, 폰 설정 → 앱 → 크롬 → 알림이 켜져 있는지 확인해 주세요.</li>
       <li>절전 모드나 방해 금지 모드에서는 늦게 오거나 안 올 수 있습니다.</li>
-      <li>알림을 켜고 1분 안에 '알림이 켜졌습니다' 알림이 와야 정상입니다.</li></ul></details>`,
+      <li>알림을 켜고 몇 초~1분 안에 '알림이 켜졌습니다' 알림이 와야 정상입니다.</li></ul></details>`,
   (root, close) => {
     const q = s => root.querySelector(s);
     q("#pBtn")?.addEventListener("click", async () => {
       const b = q("#pBtn"); b.disabled = true; b.textContent = "잠시만요…";
       try {
         if (pushOn()){ await pushDisable(); toast("이 기기 알림을 껐습니다."); }
-        else { await pushEnable(); toast("알림을 켰습니다. 1분 안에 테스트 알림이 옵니다."); }
+        else { await pushEnable(); toast("알림을 켰습니다. 곧 테스트 알림이 옵니다."); }
         close(); openPush();
       } catch(e){ console.error(e); b.disabled = false; b.textContent = "🔔 이 기기에서 알림 받기"; toast(e.message || "알림을 켜지 못했습니다."); }
     });
@@ -3950,7 +3958,7 @@ function openPush(){
       if (pushOn() && !prob){ try { const { fs, db, authObj } = S.fb; await fs.setDoc(fs.doc(db, "pushSubs", authObj.currentUser.uid), { prefs: p }, { merge: true }); } catch(e){ toast("저장하지 못했습니다."); } }
     });
     q("#pTest")?.addEventListener("click", async () => {
-      try { await pushSave({ welcomed: false }); toast("1분 안에 테스트 알림이 옵니다."); } catch(e){ toast(e.message || "보내지 못했습니다."); }
+      try { await pushSave({ welcomed: false }); toast("곧 테스트 알림이 옵니다."); } catch(e){ toast(e.message || "보내지 못했습니다."); }
     });
   });
 }
