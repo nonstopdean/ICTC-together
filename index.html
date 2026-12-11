@@ -203,6 +203,9 @@ body.locked{overflow:hidden}
 .listtools{display:flex;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line2);flex-wrap:wrap}
 .search{flex:1 1 200px;border:1px solid var(--line);border-radius:10px;padding:9px 12px;background:var(--card)}
 .month-h{font-size:13px;font-weight:700;color:var(--muted);padding:14px 16px 6px}
+/* 화면 밖 목록은 그리지 않음 · 주 단위로 배치 계산을 나눔 (반응 속도) */
+#listBody .row{content-visibility:auto;contain-intrinsic-size:auto 52px}
+.week{contain:layout style}
 .row{display:grid;grid-template-columns:86px 4px 1fr;gap:12px;align-items:center;padding:9px 16px;border:0;background:transparent;width:100%;text-align:left;border-top:1px solid var(--line2)}
 .row:hover{background:var(--soft)}
 .row .d{font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.3}
@@ -350,7 +353,8 @@ body.locked{overflow:hidden}
 .hello .hl{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;flex:1;min-width:0}
 .bgbtn{margin-left:auto;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:4px 10px;font-size:12px;font-weight:600;color:var(--muted);align-self:center}
 .hello.hero{display:block;border-radius:16px;overflow:hidden;padding:0;margin:0 0 14px;box-shadow:var(--shadow);background:#111;isolation:isolate}
-.hello.hero .hbg{position:absolute;inset:-30px;background:center/cover no-repeat;filter:blur(24px) brightness(.7) saturate(1.1);z-index:-1}
+.hello.hero .hbg{position:absolute;inset:-30px;background:center/cover no-repeat;filter:brightness(.7) saturate(1.1);z-index:-1}
+.hello.hero .hbg.slow{filter:blur(24px) brightness(.7) saturate(1.1)}
 .hello.hero .himg{display:block;width:100%;max-height:min(52vh,440px);object-fit:contain;margin:0 auto}
 .hello.hero.fill .himg{height:220px;max-height:none;object-fit:cover}
 .hello.hero::after{content:"";position:absolute;left:0;right:0;bottom:0;height:55%;background:linear-gradient(180deg,transparent,rgba(0,0,0,.6));pointer-events:none}
@@ -1498,6 +1502,18 @@ const isStandalone = () => matchMedia("(display-mode: standalone)").matches || n
 let installEvt = null;
 window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; if (S.view === "home" && S.me) renderHome(); });
 
+// 홈 배경 흐림: 매번 무거운 blur 대신 아주 작게 줄인 사진을 늘려 써서 흐리게 (한 번만 계산)
+const BLUR = new Map();
+function tinyBlur(src){
+  BLUR.set(src, null);
+  return new Promise(res => {
+    const im = new Image(); im.crossOrigin = "anonymous";
+    im.onload = () => { try { const w = 32, h = Math.max(1, Math.round(w * im.naturalHeight / im.naturalWidth)), c = document.createElement("canvas"); c.width = w; c.height = h;
+      c.getContext("2d").drawImage(im, 0, 0, w, h); const u = c.toDataURL("image/jpeg", .8); BLUR.set(src, u); res(u); } catch(e){ BLUR.set(src, ""); res(""); } };
+    im.onerror = () => { BLUR.set(src, ""); res(""); };
+    im.src = src;
+  });
+}
 function renderHome(){
   const d = pd(TODAY), mon = monday(d), all = S.events;
   const wk = Array.from({ length: 5 }, (_, i) => ymd(addDays(mon, i)));
@@ -1506,9 +1522,10 @@ function renderHome(){
   const bv = bgView();
   $("hello").className = "hello" + (bg ? ` hero ${bv.fit}` : "");
   $("hello").style.backgroundImage = "";
-  $("hello").innerHTML = (bg ? `<div class="hbg" style="background-image:url('${bg}')"></div><img class="himg" src="${bg}" alt="" style="object-position:center ${bv.pos}">` : "") + `<div class="hl"><h1>${esc(S.me.name)} 님, 안녕하세요</h1><p>${d.getMonth()+1}월 ${d.getDate()}일 ${WD[d.getDay()]}요일 · 이번 주 출장·휴가 ${new Set(awayWeek.map(e => e.person)).size}명</p></div>
+  $("hello").innerHTML = (bg ? `<div class="hbg${BLUR.get(bg) === undefined ? " slow" : ""}" style="background-image:url('${BLUR.get(bg) || bg}')"></div><img class="himg" src="${bg}" alt="" style="object-position:center ${bv.pos}">` : "") + `<div class="hl"><h1>${esc(S.me.name)} 님, 안녕하세요</h1><p>${d.getMonth()+1}월 ${d.getDate()}일 ${WD[d.getDay()]}요일 · 이번 주 출장·휴가 ${new Set(awayWeek.map(e => e.person)).size}명</p></div>
     <button class="bgbtn" id="bgBtn" title="홈 배경 사진">🖼 배경</button>`;
   $("bgBtn").addEventListener("click", openBg);
+  if (bg && !BLUR.has(bg)) tinyBlur(bg).then(u => { const h = document.querySelector("#hello .hbg"); if (h && u){ h.style.backgroundImage = `url('${u}')`; h.classList.remove("slow"); } });
   setTimeout(() => {
     const ns = newSince(), nAll = ns.ev.length + ns.no.length + ns.td.length + ns.po.length + ns.cm.length + ns.ph.length;
     if (nAll){ $("hello").querySelector(".hl")?.insertAdjacentHTML("beforeend", `<button class="newb" id="newBtn">🆕 지난 접속 이후 새 소식 ${nAll}건 ›</button>`); $("newBtn").onclick = openNewSince; }
@@ -1862,9 +1879,14 @@ function renderMonth(){
     const rowH = isPhone() ? 18 : 21;
     html += `<div class="week" style="grid-template-rows:${isPhone() ? 24 : 26}px${LANES ? ` repeat(${LANES},${rowH}px)` : ""}${anyHidden ? " 16px" : ""} minmax(18px,auto)">${cells}${bars}</div>`;
   }
-  $("weeks").innerHTML = html;
-  $("weeks").querySelectorAll("[data-day]").forEach(b => {
-    b.addEventListener("click", () => { if (drag.skip){ drag.skip = false; return; } S.sel = b.dataset.day; renderMonth(); if (isPhone()) openDay(b.dataset.day); });
+  const W = $("weeks");
+  if (W.__html === html){ renderDay(); return; } // 바뀐 게 없으면 다시 그리지 않음 (탭 전환이 빨라짐)
+  W.__html = html; W.innerHTML = html;
+  W.querySelectorAll("[data-day]").forEach(b => {
+    b.addEventListener("click", () => { if (drag.skip){ drag.skip = false; return; } S.sel = b.dataset.day;
+      // 날짜 선택은 표시만 옮기고 달력 전체를 다시 그리지 않음
+      W.querySelectorAll(".cell.sel").forEach(x => x.classList.remove("sel")); b.classList.add("sel"); W.__html = null;
+      renderDay(); if (isPhone()) openDay(b.dataset.day); });
     b.addEventListener("dblclick", () => openForm(null, b.dataset.day));
     b.addEventListener("pointerdown", ev => { if (ev.pointerType !== "mouse" || ev.button !== 0) return; drag.a = drag.b = b.dataset.day; });
   });
@@ -2071,8 +2093,8 @@ function renderList(){
     const d = pd(e.start);
     html += `<button class="row" data-id="${esc(e.id)}"><span class="d">${md(e.start)} ${WD[d.getDay()]}${e.end!==e.start ? `<small>~ ${md(e.end)} ${WD[pd(e.end).getDay()]}</small>` : ""}</span><span class="stripe cc" style="${tst(e)}"></span><span><span class="t" style="font-weight:600">${esc(label(e))}${rc(e)}</span><span class="m" style="display:block;font-size:12px;color:var(--muted)">${e.cat === "edu" || e.cat === "eval" ? esc(tone(e).name) + (e.cat === "eval" ? " · 평가" : "") : CATS[e.cat]}${e.plan?" · 계획(안)":""}${e.memo && e.cat!=="edu" && e.cat!=="eval" ? " · " + esc(e.memo) : ""}</span></span></button>`;
   });
-  $("listBody").innerHTML = html;
-  $("listBody").querySelectorAll("[data-id]").forEach(b => b.addEventListener("click", () => openDetail(b.dataset.id)));
+  const lb = $("listBody"); lb.innerHTML = html;
+  if (!lb.dataset.on){ lb.dataset.on = "1"; lb.addEventListener("click", ev => { const b = ev.target.closest("[data-id]"); if (b && lb.contains(b)) openDetail(b.dataset.id); }); }
 }
 
 function weekText(){
@@ -4804,7 +4826,20 @@ async function enterShared(){
     }
   });
 }
+// 빠른 실행: 앱을 폰에 저장해 두는 서비스 워커 (알림 수신과 같은 파일)
+function swStart(){
+  if (!("serviceWorker" in navigator) || location.protocol !== "https:") return;
+  navigator.serviceWorker.register("firebase-messaging-sw.js").catch(e => console.warn("빠른 실행 준비 실패", e));
+  navigator.serviceWorker.addEventListener("message", ev => {
+    if (ev.data?.type !== "ictc-update") return;
+    const t = document.createElement("div"); t.className = "toast";
+    t.innerHTML = `<span>✨ 새 버전이 준비됐습니다</span><button>지금 적용</button>`;
+    t.querySelector("button").onclick = () => location.reload();
+    $("toastRoot").replaceChildren(t); setTimeout(() => t.remove(), 15000);
+  });
+}
 async function startShared(){
+  swStart();
   showGate(`<h1>ICTC <em>함께</em></h1><p>연결하는 중…</p>`);
   const v = "10.12.2";
   const [appM, auth, fs] = await Promise.all([
